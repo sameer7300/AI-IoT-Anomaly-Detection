@@ -100,6 +100,12 @@ class Anomaly(models.Model):
     threshold = models.FloatField(help_text="Threshold used for detection")
     severity = models.CharField(max_length=10, choices=SEVERITY_CHOICES, db_index=True)
     
+    # v1.1 Enhanced Intelligence & Analytics fields
+    confidence = models.FloatField(default=0.0, help_text="Detection confidence score (0.0-1.0)")
+    model_type = models.CharField(max_length=20, default='statistical', help_text="Type of model used: statistical, autoencoder, lstm, ensemble")
+    individual_scores = models.JSONField(default=dict, help_text="Individual model scores for ensemble detection")
+    detection_method = models.CharField(max_length=50, default='threshold', help_text="Method used for detection")
+    
     # Time information
     detected_at = models.DateTimeField(auto_now_add=True, db_index=True)
     start_time = models.DateTimeField(help_text="Start time of the anomalous window")

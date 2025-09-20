@@ -18,7 +18,7 @@ SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-your-secret-key-here-chang
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'True').lower() == 'true'
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0','192.168.0.101']
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '192.168.0.101', '192.168.0.104', '*']
 
 # Application definition
 INSTALLED_APPS = [
@@ -136,12 +136,16 @@ REST_FRAMEWORK = {
     'PAGE_SIZE': 100,
 }
 
-# CORS settings for React frontend
+# CORS settings for React frontend and mobile devices
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",  # React dev server
     "http://127.0.0.1:3000",
+    "http://192.168.0.104:8000",  # Your computer IP
+    "http://localhost:8000",
 ]
 
+# Allow all origins for development (phone testing)
+CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
 
 # Internationalization

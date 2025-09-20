@@ -282,3 +282,4 @@ class SimpleAnomalyDetector:
 
 # Global detector instance
 detector = SimpleAnomalyDetector()
+simple_detector = detector  # Alias for backward compatibility

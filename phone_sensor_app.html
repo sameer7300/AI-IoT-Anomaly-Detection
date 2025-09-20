@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📱 Phone Sensor → IoT Platform</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: white;
+        }
+        
+        .container {
+            max-width: 400px;
+            margin: 0 auto;
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+        
+        .header { text-align: center; margin-bottom: 30px; }
+        .header h1 { font-size: 24px; margin-bottom: 10px; }
+        .header p { opacity: 0.8; font-size: 14px; }
+        
+        .config {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 25px;
+        }
+        
+        .input-group { margin-bottom: 15px; }
+        .input-group label { display: block; margin-bottom: 5px; font-size: 14px; opacity: 0.9; }
+        
+        input {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            font-size: 16px;
+        }
+        input::placeholder { color: rgba(255, 255, 255, 0.7); }
+        
+        .sensor-data {
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 25px;
+        }
+        
+        .sensor-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-family: 'Courier New', monospace;
+        }
+        
+        .sensor-value { font-weight: bold; color: #4ade80; }
+        
+        .btn {
+            padding: 15px 40px;
+            border: none;
+            border-radius: 25px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            width: 100%;
+            margin-bottom: 20px;
+        }
+        
+        .btn-start { background: linear-gradient(45deg, #4ade80, #22c55e); color: white; }
+        .btn-stop { background: linear-gradient(45deg, #ef4444, #dc2626); color: white; }
+        .btn:active { transform: scale(0.95); }
+        
+        .status { text-align: center; margin-bottom: 20px; font-size: 18px; }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        
+        .stat-card {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            padding: 15px;
+            text-align: center;
+        }
+        
+        .stat-value { font-size: 24px; font-weight: bold; color: #4ade80; }
+        .stat-label { font-size: 12px; opacity: 0.8; margin-top: 5px; }
+        
+        .anomaly-indicator {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            background: rgba(34, 197, 94, 0.3);
+            border: 2px solid #22c55e;
+            z-index: 1000;
+        }
+        
+        .anomaly-detected {
+            background: rgba(239, 68, 68, 0.3) !important;
+            border: 2px solid #ef4444 !important;
+            animation: pulse 1s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>📱 Phone Sensor Test</h1>
+            <p>Turn your phone into an IoT sensor device</p>
+        </div>
+        
+        <div class="config">
+            <h3>🔧 Configuration</h3>
+            <div class="input-group">
+                <label for="apiKey">Device API Key</label>
+                <input type="text" id="apiKey" placeholder="Paste your API key here..." value="" />
+            </div>
+            <div class="input-group">
+                <label for="deviceId">Device ID</label>
+                <input type="text" id="deviceId" placeholder="Click 'Get Device Info' to auto-fill" value="" />
+            </div>
+            <div class="input-group">
+                <label for="serverUrl">Server URL</label>
+                <input type="text" id="serverUrl" placeholder="http://YOUR_COMPUTER_IP:8000" value="http://192.168.0.104:8000" />
+            </div>
+        </div>
+
+        <div class="sensor-data">
+            <h4>📊 Live Sensor Data</h4>
+            <div class="sensor-row">
+                <span>Accel X:</span>
+                <span class="sensor-value"><span id="accelX">0.000</span> g</span>
+            </div>
+            <div class="sensor-row">
+                <span>Accel Y:</span>
+                <span class="sensor-value"><span id="accelY">0.000</span> g</span>
+            </div>
+            <div class="sensor-row">
+                <span>Accel Z:</span>
+                <span class="sensor-value"><span id="accelZ">0.000</span> g</span>
+            </div>
+            <div class="sensor-row">
+                <span>Magnitude:</span>
+                <span class="sensor-value"><span id="accelMag">0.000</span> g</span>
+            </div>
+        </div>
+
+        <button id="getDeviceBtn" class="btn" style="background: #8b5cf6; color: white; margin-bottom: 10px;" onclick="getDeviceInfo()">
+            Get Device Info
+        </button>
+        
+        <button id="testBtn" class="btn" style="background: #3b82f6; color: white; margin-bottom: 10px;" onclick="testConnection()">
+            Test Connection
+        </button>
+        
+        <button id="toggleBtn" class="btn btn-start" onclick="toggleRecording()">
+            Start Recording
+        </button>
+
+        <div class="status" id="status">🔴 Stopped</div>
+        
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value" id="sentCount">0</div>
+                <div class="stat-label">Readings Sent</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="anomalyCount">0</div>
+                <div class="stat-label">Anomalies Detected</div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="anomaly-indicator" id="anomalyIndicator">✅</div>
+
+    <script>
+        let isRecording = false;
+        let sentCount = 0;
+        let anomalyCount = 0;
+        let lastSendTime = 0;
+
+        async function sendSensorData(metricName, value, unit = 'units', retries = 2) {
+            const apiKey = document.getElementById('apiKey').value.trim();
+            const deviceId = document.getElementById('deviceId').value.trim();
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            
+            if (!apiKey) {
+                alert('Please enter your Device API Key');
+                return false;
+            }
+            
+            if (!deviceId) {
+                alert('Please enter your Device ID');
+                return false;
+            }
+
+            const data = {
+                device_id: deviceId,
+                metric_name: metricName,
+                value: parseFloat(value.toFixed(3)),
+                unit: unit,
+                timestamp: new Date().toISOString()
+            };
+
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                try {
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
+                    
+                    const response = await fetch(`${serverUrl}/api/ingest/readings/`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Device-Key ${apiKey}`
+                        },
+                        body: JSON.stringify(data),
+                        signal: controller.signal
+                    });
+
+                    clearTimeout(timeoutId);
+
+                    if (response.ok) {
+                        sentCount++;
+                        document.getElementById('sentCount').textContent = sentCount;
+                        console.log(`✅ Sent ${metricName}: ${value}`);
+                        return true;
+                    } else {
+                        console.error(`❌ HTTP Error: ${response.status} - ${response.statusText}`);
+                        if (attempt === retries) return false;
+                    }
+                } catch (error) {
+                    if (error.name === 'AbortError') {
+                        console.error(`❌ Timeout (attempt ${attempt + 1}/${retries + 1})`);
+                    } else {
+                        console.error(`❌ Network error (attempt ${attempt + 1}/${retries + 1}):`, error.message);
+                    }
+                    
+                    if (attempt === retries) {
+                        // Show user-friendly error after all retries failed
+                        document.getElementById('status').textContent = '🔴 Connection Failed';
+                        return false;
+                    }
+                    
+                    // Wait before retry
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                }
+            }
+            return false;
+        }
+
+        function detectAnomaly(magnitude) {
+            const isAnomaly = magnitude > 2.5; // Threshold for anomaly
+            const indicator = document.getElementById('anomalyIndicator');
+            
+            if (isAnomaly) {
+                anomalyCount++;
+                document.getElementById('anomalyCount').textContent = anomalyCount;
+                
+                indicator.className = 'anomaly-indicator anomaly-detected';
+                indicator.textContent = '🚨';
+                
+                setTimeout(() => {
+                    indicator.className = 'anomaly-indicator';
+                    indicator.textContent = '✅';
+                }, 2000);
+            }
+            
+            return isAnomaly;
+        }
+
+        function handleDeviceMotion(event) {
+            if (!isRecording) return;
+
+            const accel = event.accelerationIncludingGravity;
+            if (accel) {
+                const x = accel.x || 0;
+                const y = accel.y || 0;
+                const z = accel.z || 0;
+                const magnitude = Math.sqrt(x*x + y*y + z*z);
+
+                // Update display
+                document.getElementById('accelX').textContent = x.toFixed(3);
+                document.getElementById('accelY').textContent = y.toFixed(3);
+                document.getElementById('accelZ').textContent = z.toFixed(3);
+                document.getElementById('accelMag').textContent = magnitude.toFixed(3);
+
+                // Detect anomalies
+                detectAnomaly(magnitude);
+
+                // Send data every 2 seconds
+                const now = Date.now();
+                if (now - lastSendTime > 2000) {
+                    sendSensorData('acceleration_x', x, 'g');
+                    sendSensorData('acceleration_y', y, 'g');
+                    sendSensorData('acceleration_z', z, 'g');
+                    sendSensorData('acceleration_magnitude', magnitude, 'g');
+                    lastSendTime = now;
+                }
+            }
+        }
+
+        async function toggleRecording() {
+            if (!isRecording) {
+                // Request permissions for iOS
+                if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                    const permission = await DeviceMotionEvent.requestPermission();
+                    if (permission !== 'granted') {
+                        alert('Motion permission required');
+                        return;
+                    }
+                }
+                
+                window.addEventListener('devicemotion', handleDeviceMotion);
+                
+                isRecording = true;
+                document.getElementById('toggleBtn').textContent = 'Stop Recording';
+                document.getElementById('toggleBtn').className = 'btn btn-stop';
+                document.getElementById('status').textContent = '🟢 Recording';
+            } else {
+                window.removeEventListener('devicemotion', handleDeviceMotion);
+                
+                isRecording = false;
+                document.getElementById('toggleBtn').textContent = 'Start Recording';
+                document.getElementById('toggleBtn').className = 'btn btn-start';
+                document.getElementById('status').textContent = '🔴 Stopped';
+            }
+        }
+
+        async function testConnection() {
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const apiKey = document.getElementById('apiKey').value.trim();
+            const deviceId = document.getElementById('deviceId').value.trim();
+            const testBtn = document.getElementById('testBtn');
+            
+            if (!apiKey) {
+                alert('Please enter your Device API Key');
+                return;
+            }
+            
+            if (!deviceId) {
+                alert('Please enter your Device ID');
+                return;
+            }
+            
+            testBtn.textContent = 'Testing...';
+            testBtn.disabled = true;
+            
+            try {
+                // Test with a simple sensor reading to verify API key works
+                const testData = {
+                    device_id: deviceId,
+                    metric_name: 'connection_test',
+                    value: 1.0,
+                    unit: 'test',
+                    timestamp: new Date().toISOString()
+                };
+                
+                const response = await fetch(`${serverUrl}/api/ingest/readings/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Device-Key ${apiKey}`
+                    },
+                    body: JSON.stringify(testData)
+                });
+                
+                if (response.ok) {
+                    alert('✅ Connection and API key working perfectly!\nReady to send sensor data.');
+                    document.getElementById('status').textContent = '✅ Ready to Record';
+                } else if (response.status === 401) {
+                    alert('❌ API Key invalid or missing.\nPlease check your Device API Key.');
+                    document.getElementById('status').textContent = '❌ Invalid API Key';
+                } else if (response.status === 403) {
+                    alert('✅ Server connected but access forbidden.\nThis usually means the API key format is wrong.\nMake sure you\'re using the correct Device API Key.');
+                    document.getElementById('status').textContent = '⚠️ Check API Key';
+                } else {
+                    const errorText = await response.text();
+                    alert(`❌ Server error: ${response.status}\n${errorText}`);
+                    document.getElementById('status').textContent = `❌ Server Error ${response.status}`;
+                }
+            } catch (error) {
+                alert(`❌ Connection failed: ${error.message}\n\nTroubleshooting:\n1. Check server URL (${serverUrl})\n2. Make sure Django server is running\n3. Check your network connection`);
+                document.getElementById('status').textContent = '❌ Connection Failed';
+            }
+            
+            testBtn.textContent = 'Test Connection';
+            testBtn.disabled = false;
+        }
+
+        async function getDeviceInfo() {
+            const serverUrl = document.getElementById('serverUrl').value.trim();
+            const apiKey = document.getElementById('apiKey').value.trim();
+            const getDeviceBtn = document.getElementById('getDeviceBtn');
+            
+            if (!apiKey) {
+                alert('Please enter your Device API Key first');
+                return;
+            }
+            
+            getDeviceBtn.textContent = 'Getting Info...';
+            getDeviceBtn.disabled = true;
+            
+            try {
+                // Get device list to find the device with this API key
+                const response = await fetch(`${serverUrl}/api/ingest/devices/`, {
+                    method: 'GET',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Device-Key ${apiKey}`
+                    }
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data.results && data.results.length > 0) {
+                        const device = data.results[0]; // First device for this API key
+                        document.getElementById('deviceId').value = device.id;
+                        alert(`✅ Device Found!\n\nName: ${device.name}\nType: ${device.device_type}\nID: ${device.id}\n\nDevice ID has been auto-filled!`);
+                    } else {
+                        alert('❌ No devices found for this API key');
+                    }
+                } else if (response.status === 401) {
+                    alert('❌ Invalid API Key');
+                } else {
+                    alert(`❌ Error: ${response.status}`);
+                }
+            } catch (error) {
+                alert(`❌ Connection failed: ${error.message}`);
+            }
+            
+            getDeviceBtn.textContent = 'Get Device Info';
+            getDeviceBtn.disabled = false;
+        }
+
+        // Initialize
+        console.log('📱 Phone Sensor Web App Ready');
+    </script>
+</body>
+</html>

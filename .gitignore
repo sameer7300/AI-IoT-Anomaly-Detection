@@ -157,3 +157,9 @@ local_config.py
 
 # Deployment
 docker-compose.override.yml
+
+
+V1_1_FRONTEND_UPDATES.md
+V1_1_RELEASE_NOTES.md
+V1_1_TROUBLESHOOTING.md
+DASHBOARD_TEST_GUIDE.md

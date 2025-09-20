@@ -2,8 +2,11 @@
 Celery tasks for anomaly detection and alerting.
 """
 
+from .simple_detector import simple_detector
+from .phone_ml_model import phone_ml_detector
+from .ensemble_detector import ensemble_detector
+from .intelligent_alerts import intelligent_alert_manager
 from celery import shared_task
-from django.utils import timezone
 from django.contrib.auth.models import User
 from django.conf import settings
 import logging
@@ -61,6 +64,99 @@ def detect_anomalies_for_window(window_id):
                 # Determine severity based on score and confidence
                 severity = determine_severity(result['anomaly_score'], result['confidence'])
                 
+                # Try ensemble model detection (v1.1 feature)
+                try:
+                    ensemble_result = ensemble_detector.detect_anomaly(window_data)
+                    if ensemble_result and ensemble_result.get('is_anomaly'):
+                        logger.info(f"Ensemble detector found anomaly: {ensemble_result}")
+                        
+                        anomaly = Anomaly.objects.create(
+                            device=window.device,
+                            data_window=window,
+                            model=model,
+                            metric_name=window.metric_name,
+                            anomaly_score=ensemble_result.get('anomaly_score', 0.8),
+                            threshold=0.6,  # Ensemble threshold
+                            severity=ensemble_result.get('severity', 'medium'),
+                            start_time=window.start_time,
+                            end_time=window.end_time,
+                            description=f"Ensemble anomaly detected (confidence: {ensemble_result.get('confidence', 0.0):.2f})",
+                            # v1.1 Enhanced Intelligence & Analytics fields
+                            confidence=ensemble_result.get('confidence', 0.0),
+                            model_type='ensemble',
+                            individual_scores=ensemble_result.get('individual_scores', {}),
+                            detection_method='ensemble_ml',
+                            raw_data={
+                                'window_features': window.features,
+                                'inference_result': result,
+                                'window_stats': {
+                                    'mean': window.mean_value,
+                                    'std': window.std_value,
+                                    'min': window.min_value,
+                                    'max': window.max_value
+                                },
+                                'ensemble_result': ensemble_result
+                            }
+                        )
+                        
+                        logger.info(f"Created ensemble anomaly: {anomaly.id}")
+                        
+                        # Trigger alert processing
+                        process_anomaly_alerts.delay(anomaly.id)
+                        
+                        # Send real-time notifications
+                        send_realtime_anomaly_notification.delay(anomaly.id)
+                        
+                except Exception as e:
+                    logger.error(f"Ensemble detection failed: {e}")
+                    # Fall back to ML model detection
+                    
+                    try:
+                        ml_result = phone_ml_detector.detect_anomaly(window_data)
+                        if ml_result and ml_result.get('is_anomaly'):
+                            logger.info(f"ML detector found anomaly: {ml_result}")
+                            
+                            anomaly = Anomaly.objects.create(
+                                device=window.device,
+                                data_window=window,
+                                model=model,
+                                metric_name=window.metric_name,
+                                anomaly_score=ml_result.get('confidence', 0.8),
+                                threshold=ml_result.get('threshold', 0.5),
+                                severity='medium',
+                                start_time=window.start_time,
+                                end_time=window.end_time,
+                                description=f"ML anomaly: {ml_result.get('anomaly_type', 'unknown')}",
+                                # v1.1 Enhanced Intelligence & Analytics fields
+                                confidence=ml_result.get('confidence', 0.0),
+                                model_type='autoencoder',
+                                individual_scores={'autoencoder': ml_result.get('confidence', 0.0)},
+                                detection_method='autoencoder_ml',
+                                raw_data={
+                                    'window_features': window.features,
+                                    'inference_result': result,
+                                    'window_stats': {
+                                        'mean': window.mean_value,
+                                        'std': window.std_value,
+                                        'min': window.min_value,
+                                        'max': window.max_value
+                                    },
+                                    'ml_result': ml_result
+                                }
+                            )
+                            
+                            logger.info(f"Created ML anomaly: {anomaly.id}")
+                            
+                            # Trigger alert processing
+                            process_anomaly_alerts.delay(anomaly.id)
+                            
+                            # Send real-time notifications
+                            send_realtime_anomaly_notification.delay(anomaly.id)
+                            
+                    except Exception as e2:
+                        logger.error(f"ML detection also failed: {e2}")
+                        
+            else:
                 # Create anomaly record
                 anomaly = Anomaly.objects.create(
                     device=window.device,
@@ -73,6 +169,11 @@ def detect_anomalies_for_window(window_id):
                     start_time=window.start_time,
                     end_time=window.end_time,
                     description=generate_anomaly_description(window, result),
+                    # v1.1 Enhanced Intelligence & Analytics fields
+                    confidence=result.get('confidence', 0.7),  # Statistical has moderate confidence
+                    model_type='statistical',
+                    individual_scores={'statistical': result.get('confidence', 0.7)},
+                    detection_method='statistical_threshold',
                     raw_data={
                         'window_features': window.features,
                         'inference_result': result,
@@ -356,3 +457,140 @@ def send_webhook_alert(alert):
     # Implement webhook sending logic here
     logger.info(f"Would send webhook alert: {alert.subject}")
     return True
+
+
+@shared_task
+def train_ensemble_models_task(device_id=None, hours=48):
+    """
+    Celery task to train ensemble models for v1.1.
+    
+    Args:
+        device_id: Optional device ID to train models for specific device
+        hours: Hours of historical data to use for training
+    """
+    from apps.ingest.models import Device
+    
+    try:
+        if device_id:
+            # Train for specific device
+            device = Device.objects.get(id=device_id)
+            devices = [device]
+            logger.info(f"Training ensemble models for device: {device.name}")
+        else:
+            # Train for all active devices
+            devices = Device.objects.filter(is_active=True)
+            logger.info(f"Training ensemble models for {devices.count()} active devices")
+        
+        results = []
+        
+        for device in devices:
+            try:
+                logger.info(f"Starting training for device: {device.name}")
+                result = ensemble_detector.train_models(device, hours=hours)
+                results.append({
+                    'device_id': str(device.id),
+                    'device_name': device.name,
+                    'result': result
+                })
+                
+                if result['status'] == 'success':
+                    logger.info(f"Successfully trained ensemble models for {device.name}")
+                else:
+                    logger.warning(f"Training completed with status: {result['status']} for {device.name}")
+                    
+            except Exception as e:
+                logger.error(f"Error training models for device {device.name}: {str(e)}")
+                results.append({
+                    'device_id': str(device.id),
+                    'device_name': device.name,
+                    'result': {'status': 'error', 'error': str(e)}
+                })
+        
+        logger.info(f"Ensemble model training completed. Results: {results}")
+        return results
+        
+    except Device.DoesNotExist:
+        logger.error(f"Device with ID {device_id} not found")
+        return {'error': f'Device {device_id} not found'}
+    except Exception as e:
+        logger.error(f"Error in ensemble model training task: {str(e)}")
+        return {'error': str(e)}
+
+
+@shared_task
+def detect_anomaly_with_ensemble(reading_id):
+    """
+    Detect anomaly using ensemble detector for a specific reading.
+    This is the main v1.1 anomaly detection task.
+    """
+    from apps.ingest.models import SensorReading
+    
+    try:
+        reading = SensorReading.objects.get(id=reading_id)
+        logger.info(f"Running ensemble anomaly detection for reading: {reading.id}")
+        
+        # Use ensemble detector
+        result = ensemble_detector.detect_anomaly(reading)
+        
+        if result.get('is_anomaly'):
+            # Create anomaly record
+            anomaly = Anomaly.objects.create(
+                device=reading.device,
+                metric_name=reading.metric_name,
+                anomaly_score=result.get('anomaly_score', 0.0),
+                threshold=0.6,  # Ensemble threshold
+                detected_at=reading.timestamp,
+                description=result.get('description', f"Ensemble anomaly detected"),
+                severity=result.get('severity', 'medium'),
+                status='new',
+                metadata=result
+            )
+            
+            logger.info(f"Created ensemble anomaly: {anomaly.id} with score {result.get('anomaly_score'):.3f}")
+            
+            # Use intelligent alerting system (v1.1 feature)
+            try:
+                intelligent_alert = intelligent_alert_manager.process_anomaly(anomaly)
+                if intelligent_alert:
+                    logger.info(f"Intelligent alert created: {intelligent_alert.id}")
+                else:
+                    logger.info(f"Anomaly {anomaly.id} filtered by intelligent alerting")
+            except Exception as e:
+                logger.error(f"Intelligent alerting failed, falling back to standard alerts: {e}")
+                # Fallback to standard alerting
+                process_anomaly_alerts.delay(anomaly.id)
+                send_realtime_anomaly_notification.delay(anomaly.id)
+            
+            return {
+                'anomaly_created': True,
+                'anomaly_id': str(anomaly.id),
+                'result': result
+            }
+        else:
+            logger.info(f"No anomaly detected for reading {reading.id}")
+            return {
+                'anomaly_created': False,
+                'result': result
+            }
+            
+    except SensorReading.DoesNotExist:
+        logger.error(f"SensorReading with ID {reading_id} not found")
+        return {'error': f'Reading {reading_id} not found'}
+    except Exception as e:
+        logger.error(f"Error in ensemble anomaly detection: {str(e)}")
+        return {'error': str(e)}
+
+
+@shared_task
+def periodic_model_retraining():
+    """
+    Periodic task to retrain ensemble models.
+    Should be run daily or weekly depending on data volume.
+    """
+    logger.info("Starting periodic ensemble model retraining")
+    
+    # Train models for all active devices using last 48 hours of data
+    result = train_ensemble_models_task.delay(device_id=None, hours=48)
+    
+    logger.info("Periodic retraining task initiated")
+    return "Retraining initiated"

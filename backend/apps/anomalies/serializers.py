@@ -44,7 +44,9 @@ class AnomalySerializer(serializers.ModelSerializer):
             'model', 'model_name', 'metric_name', 'anomaly_score', 'threshold',
             'severity', 'detected_at', 'start_time', 'end_time', 'status',
             'acknowledged_by', 'acknowledged_by_name', 'acknowledged_at',
-            'resolved_at', 'description', 'notes', 'raw_data'
+            'resolved_at', 'description', 'notes', 'raw_data',
+            # v1.1 Enhanced Intelligence & Analytics fields
+            'confidence', 'model_type', 'individual_scores', 'detection_method'
         ]
         read_only_fields = [
             'id', 'detected_at', 'device_name', 'device_type', 'model_name',

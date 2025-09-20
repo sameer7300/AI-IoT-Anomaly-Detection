@@ -13,6 +13,7 @@ from typing import Dict, Any
 from ml_service.scoring.inference import get_inference_service, RealTimeAnomalyDetector
 from ml_service.training.train_models import AnomalyDetectionTrainer
 from ml_service.data_generator import SensorDataGenerator
+from apps.anomalies.models import AnomalyDetectionModel
 
 logger = logging.getLogger('anomaly_detection')
 
@@ -154,22 +155,55 @@ def batch_predict(request):
 @permission_classes([permissions.IsAuthenticated])
 def list_models(request):
     """
-    List available ML models.
+    List available ML models from both database and inference service.
     """
     try:
-        inference_service = get_inference_service()
-        available_models = inference_service.list_available_models()
+        # Get models from database
+        db_models = AnomalyDetectionModel.objects.all()
+        db_models_info = []
         
-        # Get detailed info for each model
-        models_info = []
-        for model_name in available_models:
-            model_info = inference_service.get_model_info(model_name)
-            if model_info:
-                models_info.append(model_info)
+        for model in db_models:
+            db_models_info.append({
+                'id': str(model.id),
+                'name': model.name,
+                'type': model.model_type,
+                'device_type': model.device_type,
+                'metric_name': model.metric_name,
+                'version': model.version,
+                'status': model.status,
+                'file_path': model.file_path,
+                'window_size': model.window_size,
+                'threshold': model.threshold,
+                'performance': {
+                    'training_accuracy': model.training_accuracy,
+                    'precision': model.precision,
+                    'recall': model.recall,
+                    'f1_score': model.f1_score
+                },
+                'created_at': model.created_at.isoformat() if model.created_at else None,
+                'last_used': model.last_used.isoformat() if model.last_used else None,
+                'hyperparameters': model.hyperparameters
+            })
+        
+        # Also try to get models from inference service
+        inference_models = []
+        try:
+            inference_service = get_inference_service()
+            available_models = inference_service.list_available_models()
+            
+            for model_name in available_models:
+                model_info = inference_service.get_model_info(model_name)
+                if model_info:
+                    inference_models.append(model_info)
+        except Exception as e:
+            logger.warning(f"Could not get inference models: {str(e)}")
         
         return Response({
-            'models': models_info,
-            'count': len(models_info)
+            'database_models': db_models_info,
+            'inference_models': inference_models,
+            'total_count': len(db_models_info) + len(inference_models),
+            'database_count': len(db_models_info),
+            'inference_count': len(inference_models)
         })
         
     except Exception as e:
@@ -238,6 +272,7 @@ def train_model(request):
             }, status=status.HTTP_400_BAD_REQUEST)
         
         # Generate synthetic training data
+        logger.info(f"Generating synthetic data for {device_type} {metric_name}")
         generator = SensorDataGenerator(seed=42)
         device_data = generator.generate_device_data(
             device_type=device_type,
@@ -246,18 +281,28 @@ def train_model(request):
             anomaly_rate=config.get('anomaly_rate', 0.05)
         )
         
+        logger.info(f"Generated {len(device_data['values'])} data points with {np.sum(device_data['labels']) if device_data['labels'] is not None else 0} anomalies")
+        
         # Initialize trainer
+        logger.info(f"Initializing trainer with window_size={config.get('window_size', 50)}, device=cpu")
         trainer = AnomalyDetectionTrainer(
             window_size=config.get('window_size', 50),
             device='cpu',  # Use CPU for now
             random_seed=42
         )
         
-        # Prepare data
+        # Prepare data - convert to numpy arrays
+        logger.info(f"Converting data to numpy arrays. Values type: {type(device_data['values'])}, Labels type: {type(device_data['labels'])}")
+        
         if model_type == 'autoencoder':
+            data_array = np.array(device_data['values'])
+            labels_array = np.array(device_data['labels']) if device_data['labels'] is not None else None
+            
+            logger.info(f"Data array shape: {data_array.shape}, Labels array shape: {labels_array.shape if labels_array is not None else None}")
+            
             data_dict = trainer.prepare_data(
-                data=device_data['values'],
-                labels=device_data['labels']
+                data=data_array,
+                labels=labels_array
             )
             
             # Train autoencoder
@@ -269,12 +314,18 @@ def train_model(request):
                 'dropout_rate': config.get('dropout_rate', 0.1)
             }
             
+            logger.info(f"Starting autoencoder training with config: {model_config}")
             results = trainer.train_autoencoder_model(data_dict, model_config)
             
         else:  # LSTM
+            data_array = np.array(device_data['values'])
+            labels_array = np.array(device_data['labels']) if device_data['labels'] is not None else None
+            
+            logger.info(f"Data array shape: {data_array.shape}, Labels array shape: {labels_array.shape if labels_array is not None else None}")
+            
             data_dict = trainer.prepare_lstm_data(
-                data=device_data['values'],
-                labels=device_data['labels']
+                data=data_array,
+                labels=labels_array
             )
             
             # Train LSTM
@@ -287,11 +338,58 @@ def train_model(request):
                 'dropout': config.get('dropout', 0.2)
             }
             
+            logger.info(f"Starting LSTM training with config: {model_config}")
             results = trainer.train_lstm_model(data_dict, model_config)
         
         # Save model
         model_name = f"{device_type}_{metric_name}_{model_type}"
         model_path = trainer.save_model(results, model_name)
+        
+        # Register model in database
+        try:
+            # Check if model already exists
+            existing_model = AnomalyDetectionModel.objects.filter(
+                device_type=device_type,
+                metric_name=metric_name,
+                model_type=model_type
+            ).first()
+            
+            if existing_model:
+                # Update existing model
+                existing_model.status = 'active'
+                existing_model.file_path = model_path
+                existing_model.window_size = config.get('window_size', 50)
+                existing_model.hyperparameters = results['config']
+                existing_model.training_accuracy = results['evaluation'].get('accuracy', 0.0)
+                existing_model.precision = results['evaluation'].get('precision', 0.0)
+                existing_model.recall = results['evaluation'].get('recall', 0.0)
+                existing_model.f1_score = results['evaluation'].get('f1_score', 0.0)
+                existing_model.save()
+                logger.info(f"Updated existing model: {existing_model.id}")
+            else:
+                # Create new model record
+                db_model = AnomalyDetectionModel.objects.create(
+                    name=f"{device_type.title()} {metric_name.title()} {model_type.title()}",
+                    model_type=model_type,
+                    device_type=device_type,
+                    metric_name=metric_name,
+                    version='1.0.0',
+                    status='active',
+                    file_path=model_path,
+                    window_size=config.get('window_size', 50),
+                    threshold=0.7,  # Default threshold
+                    hyperparameters=results['config'],
+                    training_accuracy=results['evaluation'].get('accuracy', 0.0),
+                    precision=results['evaluation'].get('precision', 0.0),
+                    recall=results['evaluation'].get('recall', 0.0),
+                    f1_score=results['evaluation'].get('f1_score', 0.0),
+                    created_by=request.user
+                )
+                logger.info(f"Created new model record: {db_model.id}")
+                
+        except Exception as e:
+            logger.error(f"Error registering model in database: {str(e)}")
+            # Don't fail the entire request if DB registration fails
         
         return Response({
             'message': 'Model trained successfully',

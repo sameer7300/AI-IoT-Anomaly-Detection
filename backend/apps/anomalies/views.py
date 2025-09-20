@@ -5,10 +5,13 @@ Views for anomaly detection and alerting.
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework import status
 from django_filters.rest_framework import DjangoFilterBackend
+from django.db.models import Count, Q
 from django.utils import timezone
-from django.db.models import Count, Avg, Q
 from datetime import timedelta
+from .tasks import train_ensemble_models_task
+from .ensemble_detector import ensemble_detector
 import logging
 
 from .models import AnomalyDetectionModel, Anomaly, Alert, AlertRule
@@ -241,6 +244,110 @@ class AnomalyViewSet(viewsets.ModelViewSet):
         serializer = AnomalyStatsSerializer(stats_data)
         return Response(serializer.data)
     
+    @action(detail=False, methods=['post'])
+    def bulk_actions(self, request):
+        """
+        Perform bulk actions on anomalies.
+        """
+        serializer = BulkAnomalyActionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        
+        anomaly_ids = serializer.validated_data['anomaly_ids']
+        action_type = serializer.validated_data['action']
+        
+        anomalies = Anomaly.objects.filter(id__in=anomaly_ids)
+        
+        if action_type == 'acknowledge':
+            anomalies.update(status='acknowledged')
+        elif action_type == 'resolve':
+            anomalies.update(status='resolved', resolved_at=timezone.now())
+        elif action_type == 'mark_false_positive':
+            anomalies.update(is_false_positive=True)
+        
+        return Response({
+            'message': f'{action_type} applied to {anomalies.count()} anomalies'
+        })
+
+    @action(detail=False, methods=['post'])
+    def train_ensemble_models(self, request):
+        """
+        Train ensemble models for v1.1 (API endpoint).
+        """
+        device_id = request.data.get('device_id')
+        hours = request.data.get('hours', 48)
+        
+        try:
+            # Try to start async training task (requires Celery/Redis)
+            task = train_ensemble_models_task.delay(device_id=device_id, hours=hours)
+            
+            return Response({
+                'message': 'Ensemble model training started (async)',
+                'task_id': task.id,
+                'device_id': device_id,
+                'training_hours': hours,
+                'mode': 'async'
+            })
+            
+        except Exception as e:
+            # Fallback to synchronous training if Celery is not available
+            logger.warning(f"Celery not available, running training synchronously: {e}")
+            
+            try:
+                # Import the actual training function
+                from .tasks import train_ensemble_models_task
+                
+                # Run training synchronously
+                result = train_ensemble_models_task(device_id=device_id, hours=hours)
+                
+                return Response({
+                    'message': 'Ensemble model training completed (sync)',
+                    'result': result,
+                    'device_id': device_id,
+                    'training_hours': hours,
+                    'mode': 'sync'
+                })
+                
+            except Exception as sync_error:
+                logger.error(f"Synchronous training also failed: {sync_error}")
+                
+                return Response({
+                    'error': 'Training failed',
+                    'message': 'Both async and sync training failed. Please check Celery/Redis setup or run training manually.',
+                    'details': str(sync_error),
+                    'device_id': device_id,
+                    'training_hours': hours
+                }, status=500)
+
+    @action(detail=False, methods=['get'])
+    def ensemble_status(self, request):
+        """
+        Get status of ensemble models for all devices.
+        """
+        from apps.ingest.models import Device
+        
+        devices = Device.objects.filter(is_active=True)
+        device_status = []
+        
+        for device in devices:
+            device_models = ensemble_detector._get_device_models(str(device.id))
+            
+            device_status.append({
+                'device_id': str(device.id),
+                'device_name': device.name,
+                'models_trained': device_models.get('trained', False),
+                'last_reading_count': device.readings.count(),
+                'recent_readings': device.readings.filter(
+                    timestamp__gte=timezone.now() - timedelta(hours=24)
+                ).count()
+            })
+        
+        return Response({
+            'ensemble_detector_status': 'active',
+            'devices': device_status,
+            'total_devices': len(device_status),
+            'trained_devices': len([d for d in device_status if d['models_trained']])
+        })
+
     @action(detail=False, methods=['post'])
     def bulk_action(self, request):
         """Perform bulk actions on anomalies."""

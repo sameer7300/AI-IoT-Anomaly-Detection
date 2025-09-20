@@ -191,3 +191,4 @@ class PhoneMLDetector:
 
 # Global ML detector instance
 ml_detector = PhoneMLDetector()
+phone_ml_detector = ml_detector  # Alias for backward compatibility

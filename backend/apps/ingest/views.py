@@ -5,6 +5,7 @@ Views for data ingestion API.
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.authentication import TokenAuthentication
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
 from django.db import transaction
@@ -70,9 +71,10 @@ class DeviceViewSet(viewsets.ModelViewSet):
 class SensorReadingViewSet(viewsets.ModelViewSet):
     """
     ViewSet for sensor readings with bulk ingestion support.
+    Supports both device API key authentication and user token authentication.
     """
     serializer_class = SensorReadingSerializer
-    authentication_classes = [DeviceAPIKeyAuthentication]
+    authentication_classes = [DeviceAPIKeyAuthentication, TokenAuthentication]
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['device', 'metric_name', 'is_processed']
@@ -101,13 +103,47 @@ class SensorReadingViewSet(viewsets.ModelViewSet):
         reading = serializer.save()
         
         # Simple anomaly detection (synchronous)
+        # Trigger ensemble anomaly detection (v1.1 feature)
         try:
-            from apps.anomalies.simple_detector import detector
-            anomalies = detector.detect_anomalies(reading)
-            if anomalies:
-                logger.info(f"Detected {len(anomalies)} anomalies for reading {reading.id}")
+            from apps.anomalies.tasks import detect_anomaly_with_ensemble
+            # Run ensemble detection asynchronously
+            detect_anomaly_with_ensemble.delay(reading.id)
         except Exception as e:
-            logger.error(f"Error in anomaly detection: {e}")
+            # Celery/Redis not available, run synchronously as fallback
+            logger.warning(f"Celery not available, skipping async ensemble detection: {e}")
+            try:
+                from apps.anomalies.tasks import detect_anomaly_with_ensemble
+                # Run synchronously
+                detect_anomaly_with_ensemble(reading.id)
+            except Exception as sync_error:
+                logger.error(f"Failed to run ensemble detection synchronously: {sync_error}")
+        
+        # Also run simple detector for immediate feedback (fallback)
+        from apps.anomalies.simple_detector import simple_detector
+        simple_anomalies = simple_detector.detect_anomalies(reading)
+        
+        if simple_anomalies:
+            logger.info(f"Simple detector found {len(simple_anomalies)} anomalies for reading {reading.id}")
+            
+            # Send real-time updates for immediate feedback
+            from apps.anomalies.consumers import send_anomaly_to_user
+            for anomaly in simple_anomalies:
+                # Send to WebSocket
+                asyncio.create_task(send_anomaly_to_user(
+                    request.user.id, 
+                    {
+                        'type': 'anomaly_detected',
+                        'anomaly': {
+                            'id': str(anomaly.id),
+                            'device_name': anomaly.device.name,
+                            'metric_name': anomaly.metric_name,
+                            'severity': anomaly.severity,
+                            'description': anomaly.description,
+                            'detected_at': anomaly.detected_at.isoformat(),
+                            'anomaly_score': float(anomaly.anomaly_score)
+                        }
+                    }
+                ))
         
         logger.info(f"New reading ingested: {reading}")
         
@@ -158,10 +194,13 @@ class SensorReadingViewSet(viewsets.ModelViewSet):
             Device.objects.filter(id=device_id).update(last_seen=timezone.now())
         
         # Trigger async processing for the latest readings
-        from .tasks import process_bulk_readings
-        reading_ids = [r.id for r in created_readings if r.id]
-        if reading_ids:
-            process_bulk_readings.delay(reading_ids)
+        try:
+            from .tasks import process_bulk_readings
+            reading_ids = [r.id for r in created_readings if r.id]
+            if reading_ids:
+                process_bulk_readings.delay(reading_ids)
+        except Exception as e:
+            logger.warning(f"Celery not available for bulk processing: {e}")
         
         logger.info(f"Bulk ingested {len(created_readings)} readings for device {device_id}")
         
