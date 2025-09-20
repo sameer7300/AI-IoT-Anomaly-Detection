@@ -1,0 +1,35 @@
+# Django and API
+Django==4.2.7
+djangorestframework==3.14.0
+django-cors-headers==4.3.1
+django-filter==23.3
+
+# Real-time and WebSockets
+channels==4.0.0
+channels-redis==4.1.0
+daphne==4.0.0
+redis==5.0.1
+
+# Background tasks
+celery==5.3.4
+
+# Machine Learning
+torch>=2.2.0,<2.9
+torchvision>=0.17.0,<0.24
+numpy>=1.26.0
+scikit-learn>=1.4.2
+pandas>=2.2.2
+
+# Database
+psycopg2-binary==2.9.9  # For PostgreSQL/TimescaleDB
+
+# Utilities
+python-dotenv==1.0.0
+Pillow==10.0.1
+requests==2.31.0
+
+# Development
+pytest==7.4.2
+pytest-django==4.5.2
+black==23.9.1
+flake8==6.1.0
